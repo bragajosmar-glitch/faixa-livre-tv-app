@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("FaixaLivreTVApp", {
   platform: "desktop",
   version: "1",
+  lastCrash: () => ipcRenderer.invoke("fltv-falha"),
   lastError: url => ipcRenderer.invoke("fltv-erro", String(url || "")),
   setHeaders: (url, referer, ua) => ipcRenderer.send("fltv-headers", { url: String(url || ""), referer: String(referer || ""), ua: String(ua || "") })
 });

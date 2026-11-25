@@ -6,6 +6,16 @@
 // Como o app carrega o site publicado, toda atualização do site chega aqui sozinha.
 const { app, BrowserWindow, shell, ipcMain, Menu } = require("electron");
 const path = require("path");
+const fs = require("fs");
+
+// registro de falhas: guarda o motivo de cada reinício em %APPDATA%/Faixa Livre TV/falhas.log
+let ultimaFalha = "";
+function registrar(msg){
+  const linha = new Date().toLocaleString("pt-BR") + "  " + msg;
+  console.log("Faixa Livre TV: " + linha);
+  try { fs.appendFileSync(path.join(app.getPath("userData"), "falhas.log"), linha + "\n"); } catch {}
+}
+ipcMain.handle("fltv-falha", () => { const f = ultimaFalha; ultimaFalha = ""; return f; });
 
 const APP_URL = process.env.FLTV_URL || "https://faixa-livre-tv.web.app/";   // FLTV_URL: só para testes
 const PROPRIOS = /(^|\.)(faixa-livre-tv\.web\.app|faixa-livre-tv\.firebaseapp\.com)$/i;
@@ -111,13 +121,17 @@ function criarJanela() {
   // se a tela travar ou o processo que desenha a página cair (falta de memória, falha de vídeo),
   // recarrega sozinho e o site volta ao último canal
   let travouT = null;
+  const MOTIVOS = {"oom":"falta de memória", "crashed":"falha da página", "killed":"o sistema encerrou a página", "launch-failed":"a página não abriu", "integrity-failure":"falha de integridade", "abnormal-exit":"a página fechou de repente", "memory-eviction":"falta de memória"};
   const recarregar = motivo => {
-    console.log("Faixa Livre TV: recarregando (" + motivo + ")");
+    ultimaFalha = motivo; registrar("recarregou: " + motivo);
     if (janela && !janela.isDestroyed()) janela.webContents.reload();
   };
-  janela.webContents.on("render-process-gone", (_e, d) => { if (d.reason !== "clean-exit") setTimeout(() => recarregar(d.reason), 800); });
-  janela.on("unresponsive", () => { clearTimeout(travouT); travouT = setTimeout(() => { try { janela.webContents.forcefullyCrashRenderer(); } catch {} setTimeout(() => recarregar("travou"), 500); }, 20000); });
-  janela.on("responsive", () => clearTimeout(travouT));
+  janela.webContents.on("render-process-gone", (_e, d) => { if (d.reason !== "clean-exit") setTimeout(() => recarregar(MOTIVOS[d.reason] || d.reason), 800); });
+  // só considera travado depois de 45 s sem responder (ler listas grandes pode demorar uns segundos em PCs mais lentos)
+  janela.on("unresponsive", () => { registrar("a página parou de responder"); clearTimeout(travouT); travouT = setTimeout(() => { try { janela.webContents.forcefullyCrashRenderer(); } catch {} setTimeout(() => recarregar("a página ficou travada por mais de 45 s"), 500); }, 45000); });
+  janela.on("responsive", () => { clearTimeout(travouT); registrar("a página voltou a responder"); });
+  // memória usada, de 5 em 5 minutos, no registro (ajuda a achar a causa se faltar memória)
+  setInterval(() => { try { const m = app.getAppMetrics().reduce((t, x) => t + (x.memory ? x.memory.workingSetSize : 0), 0); if (m > 8e5) registrar("memória em uso: " + Math.round(m / 1024) + " MB"); } catch {} }, 300000);
 
   janela.webContents.on("did-fail-load", (_e, _code, _desc, _url, principal) => {
     if (principal) janela.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(SEM_INTERNET));
@@ -126,10 +140,9 @@ function criarJanela() {
   janela.loadURL(APP_URL);
 }
 
-// falha da placa de vídeo: o Chromium reinicia a parte gráfica, mas a página pode ficar preta; recarrega
-app.on("child-process-gone", (_e, d) => {
-  if (d.type === "GPU" && d.reason !== "clean-exit" && janela && !janela.isDestroyed()) setTimeout(() => janela.webContents.reload(), 1500);
-});
+// falha da parte gráfica: o próprio Chromium se recupera; só registra (antes o app recarregava aqui, e isso
+// causava reinícios "do nada" em soluços que não deixavam a tela preta)
+app.on("child-process-gone", (_e, d) => { if (d.reason !== "clean-exit") registrar(`processo ${d.type} caiu (${d.reason})`); });
 
 app.on("second-instance", () => { if (janela) { if (janela.isMinimized()) janela.restore(); janela.focus(); } });
 app.whenReady().then(criarJanela);
