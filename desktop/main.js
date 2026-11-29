@@ -130,6 +130,20 @@ function criarJanela() {
   // só considera travado depois de 45 s sem responder (ler listas grandes pode demorar uns segundos em PCs mais lentos)
   janela.on("unresponsive", () => { registrar("a página parou de responder"); clearTimeout(travouT); travouT = setTimeout(() => { try { janela.webContents.forcefullyCrashRenderer(); } catch {} setTimeout(() => recarregar("a página ficou travada por mais de 45 s"), 500); }, 45000); });
   janela.on("responsive", () => { clearTimeout(travouT); registrar("a página voltou a responder"); });
+  // proteção: se a página passar de 1,8 GB, pede para ela soltar guias e listas grandes antes que o Windows a derrube
+  let avisouT = 0;
+  setInterval(async () => {
+    try {
+      const pid = janela.webContents.getOSProcessId();
+      const r = app.getAppMetrics().find(x => x.pid === pid);
+      const mb = r && r.memory ? r.memory.workingSetSize / 1024 : 0;
+      if (mb > 1800 && Date.now() - avisouT > 60000) {
+        avisouT = Date.now();
+        const u = await janela.webContents.executeJavaScript("window.FaixaLivreTVMem ? window.FaixaLivreTVMem() : ''", true).catch(() => "");
+        registrar(`memória da página alta (${Math.round(mb)} MB): soltei guias e listas${u ? "; canal: " + u : ""}`);
+      }
+    } catch {}
+  }, 10000);
   // memória usada, de 5 em 5 minutos, no registro (ajuda a achar a causa se faltar memória)
   setInterval(() => { try { const m = app.getAppMetrics().reduce((t, x) => t + (x.memory ? x.memory.workingSetSize : 0), 0); if (m > 8e5) registrar("memória em uso: " + Math.round(m / 1024) + " MB"); } catch {} }, 300000);
 
