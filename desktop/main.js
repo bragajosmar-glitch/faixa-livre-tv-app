@@ -147,8 +147,9 @@ function criarJanela() {
   // memória usada, de 5 em 5 minutos, no registro (ajuda a achar a causa se faltar memória)
   setInterval(() => { try { const m = app.getAppMetrics().reduce((t, x) => t + (x.memory ? x.memory.workingSetSize : 0), 0); if (m > 8e5) registrar("memória em uso: " + Math.round(m / 1024) + " MB"); } catch {} }, 300000);
 
-  janela.webContents.on("did-fail-load", (_e, _code, _desc, _url, principal) => {
-    if (principal) janela.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(SEM_INTERNET));
+  janela.webContents.on("did-fail-load", (_e, code, _desc, _url, principal) => {
+    // -3 = carregamento interrompido por outro (ex.: F5 durante a abertura): não é falta de internet
+    if (principal && code !== -3) janela.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(SEM_INTERNET));
   });
 
   janela.loadURL(APP_URL);
